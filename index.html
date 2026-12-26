@@ -242,33 +242,51 @@
     .header-bg-wrapper {
       position: relative;
       isolation: isolate;
+      /* 高度由 JS 按图片比例写入 --hero-min-h，内容在其中垂直居中 */
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: var(--hero-min-h, 0px);
       padding-top: var(--nav-h);
       padding-bottom: 20px;
       background: #0a0a0c;
     }
 
-    /* 背景图层：宽屏 cover；窄屏 contain + 同图模糊铺底，保证整张图都看得见 */
+    /* 背景图层：默认完整显示（contain）+ 同图模糊铺底 */
     .hero-bg { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
     .hero-bg img {
       position: absolute; inset: 0;
       width: 100%; height: 100%;
-      object-fit: cover; object-position: center;
       display: block;
     }
+    /* 主图：默认完整显示，不被裁切 */
+    .hero-bg-img {
+      object-fit: contain;
+      object-position: center;
+      animation: heroIn 2.2s var(--ease-out) both;
+      will-change: transform, opacity;
+    }
+    /* 盒子比图片更“瘦高”时（手机竖屏等）：改成 cover 铺满，不会再上下留缝 */
+    .hero-is-cover .hero-bg-img {
+      object-fit: cover;
+    }
+    /* 铺底模糊图：把留白填满，避免黑边 */
+    .hero-bg-blur {
+      object-fit: cover;
+      object-position: center;
+      filter: blur(26px) saturate(130%);
+      transform: scale(1.2);
+      opacity: 0.9;
+    }
+    .hero-bg-veil {
+      position: absolute; inset: 0; z-index: 1; pointer-events: none;
+      background: linear-gradient(to bottom, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.7) 100%);
+    }
+
     /* 首屏背景：载入时缓慢推近（Apple 常用手法） */
     @keyframes heroIn {
       from { opacity: 0; transform: scale(1.08); }
       to { opacity: 1; transform: scale(1); }
-    }
-    .hero-bg-img {
-      animation: heroIn 2.2s var(--ease-out) both;
-      will-change: transform, opacity;
-    }
-
-    .hero-bg-blur { display: none; }
-    .hero-bg-veil {
-      position: absolute; inset: 0; z-index: 1; pointer-events: none;
-      background: linear-gradient(to bottom, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.7) 100%);
     }
 
     .header-bg-wrapper .hero p { color: #ffffff; }
@@ -778,15 +796,6 @@
 
     /* ================= 响应式适配 ================= */
     @media (max-width: 640px) {
-      /* 手机上背景图完整显示：contain + 同图模糊铺底，避免左右被裁掉 */
-      .hero-bg-img { object-fit: contain; object-position: center; }
-      .hero-bg-blur {
-        display: block;
-        object-fit: cover;
-        filter: blur(26px) saturate(130%);
-        transform: scale(1.2);
-        opacity: 0.9;
-      }
       .hero-bg-veil {
         background: linear-gradient(to bottom, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.62) 100%);
       }
@@ -2018,6 +2027,58 @@
       update();
     }
 
+    /* ================= 首屏背景自适应（桌面 / 手机通用，修复顶图错位） ================= */
+    function initHeroFit() {
+      const wrapper = $("headerWrapper");
+      const img = document.querySelector(".hero-bg-img");
+      if (!wrapper || !img) return;
+
+      let rafId = null;
+
+      function apply() {
+        rafId = null;
+
+        const nw = img.naturalWidth || 0;
+        const nh = img.naturalHeight || 0;
+        if (!nw || !nh) {
+          wrapper.style.removeProperty("--hero-min-h");
+          wrapper.classList.remove("hero-is-cover");
+          return;
+        }
+
+        const isMobile = window.matchMedia("(max-width: 640px)").matches;
+        const width = wrapper.clientWidth || document.documentElement.clientWidth || 1;
+        const aspect = nw / nh;                 /* 图片宽高比 */
+        const ideal = width / aspect;           /* 图片铺满宽度时的高度 */
+
+        const minH = isMobile ? 280 : 360;
+        const maxH = Math.max(isMobile ? 320 : 420,
+          Math.round(window.innerHeight * (isMobile ? 0.9 : 0.78)));
+        const target = Math.min(Math.max(ideal, minH), maxH);
+
+        wrapper.style.setProperty("--hero-min-h", Math.round(target) + "px");
+
+        /* 量真实高度：盒子若是“瘦高型”（手机竖屏），改用 cover 铺满，避免上下留缝 */
+        const boxH = wrapper.getBoundingClientRect().height || target;
+        const boxAspect = width / boxH;
+        wrapper.classList.toggle("hero-is-cover", boxAspect <= aspect);
+      }
+
+      function schedule() {
+        if (rafId != null) return;
+        rafId = requestAnimationFrame(apply);
+      }
+
+      if (img.complete && img.naturalWidth) apply();
+      img.addEventListener("load", schedule);
+      img.addEventListener("error", schedule);
+      window.addEventListener("resize", schedule, { passive: true });
+      window.addEventListener("orientationchange", schedule);
+      window.addEventListener("load", schedule);
+
+      apply();
+    }
+
     /* ================= 进场动画 ================= */
     let revealObserver = null;
     function initReveal() {
@@ -2122,6 +2183,7 @@
     initLinks();
     initSettings();
     initNav();
+    initHeroFit();
     initClock();
     initSiteUptime();
     initLocationAndWeather();
